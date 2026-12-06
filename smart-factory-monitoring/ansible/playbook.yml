@@ -1,0 +1,37 @@
+---
+- name: Configure Smart Factory Host and Deploy Stack
+  hosts: factory_nodes
+  become: true
+  tasks:
+    - name: Update apt package cache
+      apt:
+        update_cache: yes
+
+    - name: Install required packages (Docker, Git, Java 17, Maven)
+      apt:
+        name:
+          - docker.io
+          - docker-compose-plugin
+          - openjdk-17-jdk
+          - maven
+          - git
+          - curl
+        state: present
+
+    - name: Ensure Docker service is running and enabled
+      service:
+        name: docker
+        state: started
+        enabled: yes
+
+    - name: Install kubectl binary
+      get_url:
+        url: https://dl.k8s.io/release/v1.30.0/bin/linux/amd64/kubectl
+        dest: /usr/local/bin/kubectl
+        mode: '0755'
+
+    - name: Create application deployment directory
+      file:
+        path: /opt/smart-factory
+        state: directory
+        mode: '0755'

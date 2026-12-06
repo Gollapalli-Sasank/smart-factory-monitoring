@@ -1,0 +1,70 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKER_IMAGE = "yourdockerhubusername/smart-factory-monitoring"
+        IMAGE_TAG    = "${env.BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('1. Checkout Code') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('2. Maven Build & Test') {
+            steps {
+                sh 'mvn clean test package'
+            }
+        }
+
+        stage('3. Docker Build & Push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+                        docker build -t ${DOCKER_IMAGE}:${IMAGE_TAG} -t ${DOCKER_IMAGE}:latest .
+                        docker push ${DOCKER_IMAGE}:${IMAGE_TAG}
+                        docker push ${DOCKER_IMAGE}:latest
+                    '''
+                }
+            }
+        }
+
+        stage('4. Terraform Infrastructure Check') {
+            steps {
+                dir('terraform') {
+                    sh 'terraform init -input=false'
+                    sh 'terraform validate'
+                    sh 'terraform plan -out=tfplan'
+                }
+            }
+        }
+
+        stage('5. Ansible Configuration') {
+            steps {
+                dir('ansible') {
+                    sh 'ansible-playbook -i inventory.ini playbook.yml --syntax-check'
+                }
+            }
+        }
+
+        stage('6. Deploy to Minikube (Kubernetes)') {
+            steps {
+                sh '''
+                    kubectl apply -f k8s/namespace.yaml
+                    kubectl apply -f k8s/mysql.yaml
+                    kubectl apply -f k8s/app.yaml
+                    kubectl -n smart-factory set image deployment/smart-factory-app smart-factory-app=${DOCKER_IMAGE}:${IMAGE_TAG}
+                    kubectl -n smart-factory rollout status deployment/smart-factory-app
+                '''
+            }
+        }
+    }
+
+    post {
+        success { echo 'Smart Factory CI/CD Pipeline completed successfully!' }
+        failure { echo 'Pipeline failed. Check logs for details.' }
+    }
+}
